@@ -16,7 +16,10 @@
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "app.rork.7pccjpxz4840k3ifcpg8v"
+      "bundleIdentifier": "app.rork.7pccjpxz4840k3ifcpg8v",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
     },
     "android": {
       "adaptiveIcon": {
