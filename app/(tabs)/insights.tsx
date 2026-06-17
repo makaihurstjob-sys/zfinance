@@ -3,21 +3,23 @@ import * as Haptics from "expo-haptics";
 import {
   AlertTriangle,
   Bot,
+  Calculator,
   Calendar,
   ChevronRight,
   PiggyBank,
   Sparkles,
   TrendingDown,
   TrendingUp,
-  Calculator,
 } from "lucide-react-native";
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { Card } from "@/components/Card";
 import { theme } from "@/constants/theme";
+import { interestBearingBalance, introAprActiveBalance, introAprMonthsRemaining } from "@/lib/credit";
 import { generateInsights, type Insight } from "@/lib/insights";
-import { computePayoff } from "@/lib/payoff";
+import { parseNumberInput } from "@/lib/input";
+import { computeCreditCardPayoff } from "@/lib/payoff";
 import { useFinance } from "@/state/finance";
 
 const ICONS = {
@@ -30,27 +32,40 @@ const ICONS = {
   bot: Bot,
 } as const;
 
-function severityColor(s: Insight["severity"]) {
-  if (s === "critical") return theme.negative;
+const COLOR_SWATCHES = ["#22E07A", "#FF4D6D", "#C6FF3D", "#38BDF8", "#A78BFA", "#F59E0B", "#F472B6", "#F8FAFC"];
+
+function severityColor(s: Insight["severity"], colors: { positive: string; negative: string }) {
+  if (s === "critical") return colors.negative;
   if (s === "warn") return theme.warning;
-  if (s === "good") return theme.positive;
+  if (s === "good") return colors.positive;
   return theme.info;
 }
 
+function isHexColor(value: string) {
+  return /^#[0-9a-fA-F]{6}$/.test(value.trim());
+}
+
 export default function InsightsScreen() {
-  const { accounts, bills, botSeries, totals, formatMoney, maskMoneyText } = useFinance();
-  const insights = useMemo(() => generateInsights(accounts, bills, botSeries), [accounts, bills, botSeries]);
+  const { accounts, bills, botSeries, receivables, workBlocks, totals, formatMoney, maskMoneyText, privacyMode, uiColors, updateUiColors } = useFinance();
+  const insights = useMemo(() => generateInsights(accounts, bills, botSeries, receivables, workBlocks), [accounts, bills, botSeries, receivables, workBlocks]);
 
   const creditAccounts = useMemo(() => accounts.filter((a) => a.category === "credit"), [accounts]);
   const [selectedDebtId, setSelectedDebtId] = useState<string>(creditAccounts[0]?.id ?? "");
   const [monthlyPayment, setMonthlyPayment] = useState<string>("500");
+  const [positiveDraft, setPositiveDraft] = useState<string>(uiColors.positive);
+  const [negativeDraft, setNegativeDraft] = useState<string>(uiColors.negative);
+
+  useEffect(() => {
+    setPositiveDraft(uiColors.positive);
+    setNegativeDraft(uiColors.negative);
+  }, [uiColors.negative, uiColors.positive]);
 
   const selectedDebt = creditAccounts.find((a) => a.id === selectedDebtId) ?? creditAccounts[0];
   const payoff = useMemo(() => {
     if (!selectedDebt) return null;
-    const m = parseFloat(monthlyPayment);
+    const m = parseNumberInput(monthlyPayment);
     if (Number.isNaN(m)) return null;
-    return computePayoff(selectedDebt.currentBalance, selectedDebt.apr ?? 22, m);
+    return computeCreditCardPayoff(selectedDebt, m);
   }, [selectedDebt, monthlyPayment]);
 
   return (
@@ -58,11 +73,11 @@ export default function InsightsScreen() {
       <View style={styles.summary}>
         <View style={styles.summaryBox}>
           <Text style={styles.summaryLabel}>Assets</Text>
-          <Text style={[styles.summaryValue, { color: theme.positive }]}>{formatMoney(totals.assets, { compact: true })}</Text>
+          <Text style={[styles.summaryValue, { color: privacyMode ? theme.text : uiColors.positive }]}>{formatMoney(totals.assets, { compact: true })}</Text>
         </View>
         <View style={styles.summaryBox}>
           <Text style={styles.summaryLabel}>Debt</Text>
-          <Text style={[styles.summaryValue, { color: theme.negative }]}>{formatMoney(totals.debts, { compact: true })}</Text>
+          <Text style={[styles.summaryValue, { color: privacyMode ? theme.text : uiColors.negative }]}>{formatMoney(totals.debts, { compact: true })}</Text>
         </View>
         <View style={styles.summaryBox}>
           <Text style={styles.summaryLabel}>Net</Text>
@@ -95,8 +110,13 @@ export default function InsightsScreen() {
             {selectedDebt && (
               <View style={styles.payoffMeta}>
                 <Text style={styles.payoffMetaText}>
-                  Balance {formatMoney(selectedDebt.currentBalance)} · {selectedDebt.apr ?? 22}% APR
+                  Balance {formatMoney(selectedDebt.currentBalance)} - priority {formatMoney(interestBearingBalance(selectedDebt))} at {selectedDebt.apr ?? 22}% APR
                 </Text>
+                {introAprActiveBalance(selectedDebt) > 0 && (
+                  <Text style={styles.payoffMetaText}>
+                    Intro APR {formatMoney(introAprActiveBalance(selectedDebt))} - {introAprMonthsRemaining(selectedDebt)} months left
+                  </Text>
+                )}
               </View>
             )}
             <Text style={[styles.fieldLabel, { marginTop: 14 }]}>Monthly payment</Text>
@@ -125,11 +145,11 @@ export default function InsightsScreen() {
                 </View>
                 <View style={styles.resultRow}>
                   <Text style={styles.resultLabel}>Total interest</Text>
-                  <Text style={[styles.resultValue, { color: theme.warning }]}>{formatMoney(payoff.totalInterest)}</Text>
+                  <Text style={[styles.resultValue, { color: privacyMode ? theme.text : theme.warning }]}>{formatMoney(payoff.totalInterest)}</Text>
                 </View>
               </View>
             ) : (
-              <Text style={styles.warnText}>Payment too low - won&apos;t cover monthly interest.</Text>
+              <Text style={styles.warnText}>Payment too low - it will not cover monthly interest.</Text>
             )}
           </Card>
         </View>
@@ -143,12 +163,12 @@ export default function InsightsScreen() {
         <Text style={styles.sectionSub}>Tap any to chat with the advisor.</Text>
         {insights.length === 0 && (
           <Card>
-            <Text style={styles.emptyText}>No insights yet — log a few snapshots and bills.</Text>
+            <Text style={styles.emptyText}>No insights yet. Log a few snapshots and bills.</Text>
           </Card>
         )}
         {insights.map((ins) => {
           const Icon = ICONS[ins.icon] ?? Sparkles;
-          const c = severityColor(ins.severity);
+          const c = privacyMode ? theme.textDim : severityColor(ins.severity, uiColors);
           return (
             <Pressable
               key={ins.id}
@@ -175,14 +195,91 @@ export default function InsightsScreen() {
         })}
       </View>
 
+      <View style={styles.section}>
+        <View style={styles.simHeader}>
+          <Sparkles color={theme.accent} size={16} />
+          <Text style={styles.sectionTitle}>Color Controls</Text>
+        </View>
+        <Text style={styles.sectionSub}>Global positive and negative colors.</Text>
+        <Card>
+          <ColorControl
+            label="Positive"
+            value={positiveDraft}
+            activeColor={uiColors.positive}
+            onChangeText={setPositiveDraft}
+            onCommit={(value) => isHexColor(value) && updateUiColors({ positive: value.trim() })}
+            onPick={(value) => updateUiColors({ positive: value })}
+          />
+          <View style={styles.colorDivider} />
+          <ColorControl
+            label="Negative"
+            value={negativeDraft}
+            activeColor={uiColors.negative}
+            onChangeText={setNegativeDraft}
+            onCommit={(value) => isHexColor(value) && updateUiColors({ negative: value.trim() })}
+            onPick={(value) => updateUiColors({ negative: value })}
+          />
+        </Card>
+      </View>
+
       <View style={{ height: 32 }} />
     </ScrollView>
   );
 }
 
+function ColorControl({
+  label,
+  value,
+  activeColor,
+  onChangeText,
+  onCommit,
+  onPick,
+}: {
+  label: string;
+  value: string;
+  activeColor: string;
+  onChangeText: (value: string) => void;
+  onCommit: (value: string) => void;
+  onPick: (value: string) => void;
+}) {
+  return (
+    <View>
+      <View style={styles.colorHeader}>
+        <Text style={styles.fieldLabel}>{label}</Text>
+        <View style={[styles.colorPreview, { backgroundColor: activeColor }]} />
+      </View>
+      <View style={styles.swatchRow}>
+        {COLOR_SWATCHES.map((color) => {
+          const active = color.toLowerCase() === activeColor.toLowerCase();
+          return (
+            <Pressable
+              key={`${label}-${color}`}
+              onPress={() => {
+                Haptics.selectionAsync().catch(() => {});
+                onPick(color);
+              }}
+              style={[styles.swatch, { backgroundColor: color }, active && styles.swatchActive]}
+            />
+          );
+        })}
+      </View>
+      <TextInput
+        value={value}
+        onChangeText={onChangeText}
+        onEndEditing={(event) => onCommit(event.nativeEvent.text)}
+        autoCapitalize="characters"
+        autoCorrect={false}
+        placeholder="#22E07A"
+        placeholderTextColor={theme.textMute}
+        style={[styles.colorInput, !isHexColor(value) && styles.colorInputInvalid]}
+      />
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: theme.bg },
-  scroll: { padding: 18 },
+  scroll: { padding: 18, paddingBottom: 48 },
   summary: { flexDirection: "row", backgroundColor: theme.card, borderRadius: 18, padding: 16, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
   summaryBox: { flex: 1, alignItems: "center" },
   summaryLabel: { color: theme.textMute, fontSize: 11, fontWeight: "600", letterSpacing: 0.4, textTransform: "uppercase" },
@@ -197,7 +294,7 @@ const styles = StyleSheet.create({
   chipActive: { backgroundColor: theme.accent, borderColor: theme.accent },
   chipText: { color: theme.textDim, fontSize: 12, fontWeight: "700" },
   chipTextActive: { color: theme.bg },
-  payoffMeta: { marginTop: 10 },
+  payoffMeta: { marginTop: 10, gap: 4 },
   payoffMetaText: { color: theme.textDim, fontSize: 13 },
   inputRow: { flexDirection: "row", alignItems: "center", marginTop: 8, gap: 6 },
   dollar: { color: theme.textDim, fontSize: 28, fontWeight: "700" },
@@ -212,4 +309,12 @@ const styles = StyleSheet.create({
   insightTitle: { color: theme.text, fontSize: 14, fontWeight: "700" },
   insightBody: { color: theme.textDim, fontSize: 12, marginTop: 4, lineHeight: 16 },
   emptyText: { color: theme.textMute, textAlign: "center" },
+  colorHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  colorPreview: { width: 26, height: 26, borderRadius: 13, borderWidth: 2, borderColor: theme.bgElev },
+  swatchRow: { flexDirection: "row", flexWrap: "wrap", gap: 10, marginTop: 10 },
+  swatch: { width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: theme.border },
+  swatchActive: { borderWidth: 3, borderColor: theme.text },
+  colorInput: { marginTop: 12, backgroundColor: theme.bgElev, borderRadius: 12, padding: 12, color: theme.text, fontSize: 14, fontWeight: "800", borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border, fontVariant: ["tabular-nums"] },
+  colorInputInvalid: { borderColor: theme.warning },
+  colorDivider: { height: StyleSheet.hairlineWidth, backgroundColor: theme.border, marginVertical: 16 },
 });

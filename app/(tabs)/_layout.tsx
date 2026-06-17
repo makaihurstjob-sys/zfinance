@@ -56,7 +56,7 @@ export default function TabLayout() {
       <Tabs.Screen
         name="bot"
         options={{
-          title: "Bot",
+          title: "Trading",
           tabBarIcon: ({ color }) => <Bot color={color} size={20} />,
         }}
       />

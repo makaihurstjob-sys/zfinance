@@ -4,6 +4,7 @@ import * as Haptics from "expo-haptics";
 import {
   ArrowDownRight,
   ArrowUpRight,
+  Bell,
   Bot,
   ChevronRight,
   Plus,
@@ -25,43 +26,22 @@ import { SafeAreaView } from "react-native-safe-area-context";
 import { AreaChart } from "@/components/AreaChart";
 import { Card } from "@/components/Card";
 import { categoryMeta, theme } from "@/constants/theme";
+import { CHART_RANGES, filterChartRange, type ChartRange } from "@/lib/chartRange";
 import { formatPct } from "@/lib/format";
 import { generateInsights } from "@/lib/insights";
+import { activeReceivableTotal, plannedIncomeTotal } from "@/lib/opportunities";
 import { useFinance } from "@/state/finance";
 
 const { width: SCREEN_W } = Dimensions.get("window");
 const CHART_W = SCREEN_W - 36;
 const CHART_H = 180;
 
-type Range = "1W" | "1M" | "3M" | "1Y" | "ALL";
-const RANGES: Range[] = ["1W", "1M", "3M", "1Y", "ALL"];
-const DAY = 86400000;
-
-function rangeToDays(r: Range): number | null {
-  switch (r) {
-    case "1W":
-      return 7;
-    case "1M":
-      return 30;
-    case "3M":
-      return 90;
-    case "1Y":
-      return 365;
-    case "ALL":
-      return null;
-  }
-}
-
 export default function DashboardScreen() {
-  const { totals, netWorthSeries, accounts, bills, botSeries, formatMoney, maskMoneyText, privacyMode, togglePrivacyMode } = useFinance();
-  const [range, setRange] = useState<Range>("3M");
+  const { totals, netWorthSeries, accounts, bills, botSeries, receivables, workBlocks, formatMoney, maskMoneyText, privacyMode, togglePrivacyMode, uiColors } = useFinance();
+  const [range, setRange] = useState<ChartRange>("3M");
 
   const filteredSeries = useMemo(() => {
-    const days = rangeToDays(range);
-    if (!days) return netWorthSeries;
-    const cutoff = Date.now() - days * DAY;
-    const filtered = netWorthSeries.filter((p) => p.x >= cutoff);
-    return filtered.length >= 2 ? filtered : netWorthSeries.slice(-2);
+    return filterChartRange(netWorthSeries, range);
   }, [netWorthSeries, range]);
 
   const change = useMemo(() => {
@@ -71,12 +51,19 @@ export default function DashboardScreen() {
     return { abs: last - first, pct: first === 0 ? 0 : ((last - first) / Math.abs(first)) * 100 };
   }, [filteredSeries]);
 
-  const insights = useMemo(() => generateInsights(accounts, bills, botSeries).slice(0, 2), [accounts, bills, botSeries]);
+  const insights = useMemo(() => generateInsights(accounts, bills, botSeries, receivables, workBlocks).slice(0, 2), [accounts, bills, botSeries, receivables, workBlocks]);
 
   const positive = totals.netWorth >= 0;
   const upPeriod = change.abs >= 0;
-  const accentColor = positive ? theme.positive : theme.negative;
+  const positiveColor = uiColors.positive;
+  const negativeColor = uiColors.negative;
+  const neutralTrendColor = theme.textDim;
+  const accentColor = privacyMode ? neutralTrendColor : positive ? positiveColor : negativeColor;
+  const changeColor = privacyMode ? neutralTrendColor : upPeriod ? positiveColor : negativeColor;
+  const balanceColor = privacyMode ? theme.text : positive ? theme.text : negativeColor;
   const hasAccounts = accounts.length > 0;
+  const owedTotal = useMemo(() => activeReceivableTotal(receivables), [receivables]);
+  const plannedIncome = useMemo(() => plannedIncomeTotal(workBlocks), [workBlocks]);
 
   return (
     <View style={styles.root}>
@@ -100,22 +87,22 @@ export default function DashboardScreen() {
           </View>
 
           <Pressable onPress={togglePrivacyMode} hitSlop={8}>
-            <Text style={[styles.bigNumber, { color: positive ? theme.text : theme.negative }]} numberOfLines={1} adjustsFontSizeToFit>
+            <Text style={[styles.bigNumber, { color: balanceColor }]} numberOfLines={1} adjustsFontSizeToFit>
               {formatMoney(totals.netWorth)}
             </Text>
           </Pressable>
 
           <View style={styles.changeRow}>
-            <View style={[styles.changePill, { backgroundColor: upPeriod ? "rgba(34,224,122,0.12)" : "rgba(255,77,109,0.12)" }]}>
+            <View style={[styles.changePill, { backgroundColor: privacyMode ? theme.cardElev : upPeriod ? `${positiveColor}1F` : `${negativeColor}1F` }]}>
               {upPeriod ? (
-                <ArrowUpRight color={theme.positive} size={14} strokeWidth={2.5} />
+                <ArrowUpRight color={changeColor} size={14} strokeWidth={2.5} />
               ) : (
-                <ArrowDownRight color={theme.negative} size={14} strokeWidth={2.5} />
+                <ArrowDownRight color={changeColor} size={14} strokeWidth={2.5} />
               )}
-              <Text style={[styles.changeText, { color: upPeriod ? theme.positive : theme.negative }]}>
+              <Text style={[styles.changeText, { color: changeColor }]}>
                 {formatMoney(change.abs, { sign: true })}
               </Text>
-              <Text style={[styles.changePct, { color: upPeriod ? theme.positive : theme.negative }]}>
+              <Text style={[styles.changePct, { color: changeColor }]}>
                 {formatPct(change.pct)}
               </Text>
             </View>
@@ -130,13 +117,15 @@ export default function DashboardScreen() {
                   width={CHART_W}
                   height={CHART_H}
                   strokeColor={accentColor}
-                  fillFrom={positive ? "rgba(34,224,122,0.35)" : "rgba(255,77,109,0.35)"}
+                  fillFrom={privacyMode ? "rgba(154,154,168,0.20)" : positive ? `${positiveColor}59` : `${negativeColor}59`}
                   fillTo="rgba(0,0,0,0)"
+                  interactive
+                  yLabelFormatter={(value) => formatMoney(value)}
                 />
               </View>
 
               <View style={styles.rangeRow}>
-                {RANGES.map((r) => {
+                {CHART_RANGES.map((r) => {
                   const active = r === range;
                   return (
                     <Pressable
@@ -157,24 +146,41 @@ export default function DashboardScreen() {
                 <Card padded={false} style={styles.pillCard}>
                   <View style={styles.pillInner}>
                     <Text style={styles.pillLabel}>Assets</Text>
-                    <Text style={[styles.pillValue, { color: theme.positive }]}>{formatMoney(totals.assets, { compact: true })}</Text>
+                    <Text style={[styles.pillValue, { color: privacyMode ? theme.text : positiveColor }]}>{formatMoney(totals.assets, { compact: true })}</Text>
                   </View>
                 </Card>
                 <Card padded={false} style={styles.pillCard}>
                   <View style={styles.pillInner}>
                     <Text style={styles.pillLabel}>Debt</Text>
-                    <Text style={[styles.pillValue, { color: theme.negative }]}>{formatMoney(totals.debts, { compact: true })}</Text>
+                    <Text style={[styles.pillValue, { color: privacyMode ? theme.text : negativeColor }]}>{formatMoney(totals.debts, { compact: true })}</Text>
                   </View>
                 </Card>
                 <Card padded={false} style={styles.pillCard}>
                   <View style={styles.pillInner}>
                     <Text style={styles.pillLabel}>Net</Text>
-                    <Text style={[styles.pillValue, { color: positive ? theme.accent : theme.negative }]}>
+                    <Text style={[styles.pillValue, { color: privacyMode ? theme.text : positive ? theme.accent : negativeColor }]}>
                       {formatMoney(totals.netWorth, { compact: true })}
                     </Text>
                   </View>
                 </Card>
               </View>
+
+              <Pressable style={styles.opportunityCard} onPress={() => router.push("/opportunities" as never)}>
+                <Card padded={false}>
+                  <View style={styles.opportunityInner}>
+                    <View style={styles.opportunityIcon}>
+                      <Sparkles color={theme.bg} size={17} strokeWidth={2.6} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.opportunityTitle}>Opportunity Coach</Text>
+                      <Text style={styles.opportunitySub} numberOfLines={1}>
+                        Owed {formatMoney(owedTotal, { compact: true })} · Planned {formatMoney(plannedIncome, { compact: true })}
+                      </Text>
+                    </View>
+                    <ChevronRight color={theme.textMute} size={18} />
+                  </View>
+                </Card>
+              </Pressable>
             </>
           ) : (
             <Card padded={false} glow style={styles.setupCard}>
@@ -203,17 +209,17 @@ export default function DashboardScreen() {
           {hasAccounts && <View style={styles.section}>
             <Text style={styles.sectionTitle}>Allocation</Text>
             <Card>
-              {(["cash", "savings", "investments", "bot", "credit"] as const).map((cat, idx) => {
+              {(["cash", "savings", "investments", "assets", "bot", "credit"] as const).map((cat, idx) => {
                 const accs = accounts.filter((a) => a.category === cat);
                 const total = accs.reduce((s, a) => s + a.currentBalance, 0);
                 if (accs.length === 0) return null;
                 const meta = categoryMeta[cat];
-                const isLast = idx === 4;
+                const isLast = idx === 5;
                 return (
                   <View key={cat} style={[styles.allocRow, !isLast && styles.allocBorder]}>
                     <View style={[styles.allocDot, { backgroundColor: meta.color }]} />
                     <Text style={styles.allocLabel}>{meta.label}</Text>
-                    <Text style={[styles.allocValue, cat === "credit" && { color: theme.negative }]}>
+                    <Text style={[styles.allocValue, cat === "credit" && !privacyMode && { color: negativeColor }]}>
                       {cat === "credit" && !privacyMode ? "-" : ""}
                       {formatMoney(total, { compact: true })}
                     </Text>
@@ -233,6 +239,9 @@ export default function DashboardScreen() {
                 </Pressable>
               </View>
               {insights.map((ins) => (
+                (() => {
+                  const c = privacyMode ? theme.textDim : insightSeverityColor(ins.severity, uiColors);
+                  return (
                 <Pressable
                   key={ins.id}
                   onPress={() => {
@@ -241,10 +250,10 @@ export default function DashboardScreen() {
                   }}
                   style={styles.insightCard}
                 >
-                  <Card padded={false} style={{ borderColor: insightSeverityColor(ins.severity), borderWidth: 1 }}>
+                  <Card padded={false} style={{ borderColor: c, borderWidth: 1 }}>
                     <View style={styles.insightInner}>
-                      <View style={[styles.insightIcon, { backgroundColor: `${insightSeverityColor(ins.severity)}22` }]}>
-                        <Sparkles color={insightSeverityColor(ins.severity)} size={16} />
+                      <View style={[styles.insightIcon, { backgroundColor: `${c}22` }]}>
+                        <Sparkles color={c} size={16} />
                       </View>
                       <View style={{ flex: 1 }}>
                         <Text style={styles.insightTitle} numberOfLines={1}>{maskMoneyText(ins.title)}</Text>
@@ -254,6 +263,8 @@ export default function DashboardScreen() {
                     </View>
                   </Card>
                 </Pressable>
+                  );
+                })()
               ))}
             </View>
           )}
@@ -261,11 +272,18 @@ export default function DashboardScreen() {
           {/* Quick links */}
           <View style={styles.section}>
             <View style={styles.quickRow}>
+              <Pressable style={styles.quickCard} onPress={() => router.push("/opportunities" as never)}>
+                <Card>
+                  <Sparkles color={privacyMode ? theme.textDim : positiveColor} size={20} />
+                  <Text style={styles.quickTitle}>Opportunity</Text>
+                  <Text style={styles.quickSub}>Owed money & work gaps</Text>
+                </Card>
+              </Pressable>
               <Pressable style={[styles.quickCard]} onPress={() => router.push("/(tabs)/bot")}>
                 <Card>
                   <Bot color={theme.accent} size={20} />
-                  <Text style={styles.quickTitle}>Trading Bot</Text>
-                  <Text style={styles.quickSub}>Performance & simulator</Text>
+                  <Text style={styles.quickTitle}>Trading / Prop</Text>
+                  <Text style={styles.quickSub}>Equity snapshots & simulator</Text>
                 </Card>
               </Pressable>
               <Pressable style={styles.quickCard} onPress={() => router.push("/(tabs)/calendar")}>
@@ -273,6 +291,13 @@ export default function DashboardScreen() {
                   <TrendingUp color={theme.info} size={20} />
                   <Text style={styles.quickTitle}>Bills</Text>
                   <Text style={styles.quickSub}>Upcoming this month</Text>
+                </Card>
+              </Pressable>
+              <Pressable style={styles.quickCard} onPress={() => router.push("/notifications" as never)}>
+                <Card>
+                  <Bell color={theme.warning} size={20} />
+                  <Text style={styles.quickTitle}>Reminders</Text>
+                  <Text style={styles.quickSub}>Test & due date alerts</Text>
                 </Card>
               </Pressable>
             </View>
@@ -285,10 +310,10 @@ export default function DashboardScreen() {
   );
 }
 
-function insightSeverityColor(s: "info" | "good" | "warn" | "critical") {
-  if (s === "critical") return theme.negative;
+function insightSeverityColor(s: "info" | "good" | "warn" | "critical", colors: { positive: string; negative: string }) {
+  if (s === "critical") return colors.negative;
   if (s === "warn") return theme.warning;
-  if (s === "good") return theme.positive;
+  if (s === "good") return colors.positive;
   return theme.info;
 }
 
@@ -372,18 +397,23 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
   rangeBtn: {
-    paddingHorizontal: 14,
+    paddingHorizontal: 10,
     paddingVertical: 7,
     borderRadius: 999,
   },
   rangeBtnActive: { backgroundColor: theme.accent },
-  rangeBtnText: { color: theme.textDim, fontSize: 12, fontWeight: "700", letterSpacing: 0.3 },
+  rangeBtnText: { color: theme.textDim, fontSize: 11, fontWeight: "800", letterSpacing: 0.2 },
   rangeBtnTextActive: { color: theme.bg },
   pillsRow: { flexDirection: "row", gap: 10, marginTop: 22 },
   pillCard: { flex: 1 },
   pillInner: { padding: 14 },
   pillLabel: { color: theme.textMute, fontSize: 11, fontWeight: "600", letterSpacing: 0.4, textTransform: "uppercase" },
   pillValue: { fontSize: 17, fontWeight: "800", marginTop: 4, fontVariant: ["tabular-nums"] },
+  opportunityCard: { marginTop: 12 },
+  opportunityInner: { flexDirection: "row", alignItems: "center", gap: 12, padding: 14 },
+  opportunityIcon: { width: 34, height: 34, borderRadius: 17, backgroundColor: theme.accent, alignItems: "center", justifyContent: "center" },
+  opportunityTitle: { color: theme.text, fontSize: 14, fontWeight: "800" },
+  opportunitySub: { color: theme.textDim, fontSize: 12, marginTop: 2 },
   setupCard: { marginTop: 24 },
   setupInner: { padding: 18 },
   setupIcon: {
@@ -434,8 +464,8 @@ const styles = StyleSheet.create({
   insightIcon: { width: 32, height: 32, borderRadius: 10, alignItems: "center", justifyContent: "center" },
   insightTitle: { color: theme.text, fontSize: 14, fontWeight: "700" },
   insightBody: { color: theme.textDim, fontSize: 12, marginTop: 2, lineHeight: 16 },
-  quickRow: { flexDirection: "row", gap: 10 },
-  quickCard: { flex: 1 },
+  quickRow: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
+  quickCard: { width: "48%" },
   quickTitle: { color: theme.text, fontWeight: "700", fontSize: 15, marginTop: 8 },
   quickSub: { color: theme.textMute, fontSize: 12, marginTop: 2 },
 });

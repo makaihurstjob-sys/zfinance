@@ -1,4 +1,6 @@
-import type { Account, Bill, BotPoint } from "@/types/finance";
+import type { Account, Bill, BotPoint, Receivable, WorkBlock } from "@/types/finance";
+
+import { interestBearingBalance, introAprActiveBalance, priorityApr } from "@/lib/credit";
 
 export type Insight = {
   id: string;
@@ -10,7 +12,7 @@ export type Insight = {
 
 const DAY = 86400000;
 
-export function generateInsights(accounts: Account[], bills: Bill[], bot: BotPoint[]): Insight[] {
+export function generateInsights(accounts: Account[], bills: Bill[], bot: BotPoint[], receivables: Receivable[] = [], workBlocks: WorkBlock[] = []): Insight[] {
   const out: Insight[] = [];
 
   // High credit utilization
@@ -21,7 +23,7 @@ export function generateInsights(accounts: Account[], bills: Bill[], bot: BotPoi
         out.push({
           id: `util-${a.id}`,
           title: `${a.name} utilization is ${(util * 100).toFixed(0)}%`,
-          body: `Carrying $${a.currentBalance.toFixed(0)} on a $${a.creditLimit.toFixed(0)} limit hurts your score and racks up interest at ${a.apr ?? "??"}% APR.`,
+          body: `Carrying $${a.currentBalance.toFixed(0)} on a $${a.creditLimit.toFixed(0)} limit hurts your score. ${introAprActiveBalance(a) > 0 ? `$${introAprActiveBalance(a).toFixed(0)} is on intro APR, so attack the interest-bearing part first.` : `It is also racking up interest at ${a.apr ?? "??"}% APR.`}`,
           severity: util > 0.7 ? "critical" : "warn",
           icon: "alert",
         });
@@ -76,16 +78,16 @@ export function generateInsights(accounts: Account[], bills: Bill[], bot: BotPoi
     if (pct > 5) {
       out.push({
         id: "bot-up",
-        title: `Trading bot up ${pct.toFixed(1)}%`,
-        body: `Your bot has compounded from $${first.toFixed(0)} to $${last.toFixed(0)}. Want to model what doubling allocation would have done?`,
+        title: `Trading equity up ${pct.toFixed(1)}%`,
+        body: `Your trading or prop equity has moved from $${first.toFixed(0)} to $${last.toFixed(0)}. Want to model what doubling allocation would have done?`,
         severity: "good",
         icon: "bot",
       });
     } else if (pct < -3) {
       out.push({
         id: "bot-down",
-        title: `Trading bot down ${pct.toFixed(1)}%`,
-        body: `The bot is in drawdown. Want to review the timing of recent snapshots and decide whether to pause or hold?`,
+        title: `Trading equity down ${pct.toFixed(1)}%`,
+        body: `This trading equity curve is in drawdown. Want to review the timing of recent snapshots and decide whether to pause, reduce, or hold?`,
         severity: "warn",
         icon: "trending-down",
       });
@@ -111,10 +113,36 @@ export function generateInsights(accounts: Account[], bills: Bill[], bot: BotPoi
     });
   }
 
+  const owed = receivables
+    .filter((item) => item.status !== "paid")
+    .reduce((sum, item) => sum + Math.max(0, item.amount - item.amountPaid), 0);
+  if (owed > 0) {
+    out.push({
+      id: "money-owed",
+      title: `$${owed.toFixed(0)} is owed to you`,
+      body: `That is money to recover before adding extra work. Send a quick follow-up or set a due date so it stays visible.`,
+      severity: "good",
+      icon: "sparkles",
+    });
+  }
+
+  const planned = workBlocks
+    .filter((block) => block.status === "planned" && block.startAt >= Date.now())
+    .reduce((sum, block) => sum + block.estimatedEarnings, 0);
+  if (planned > 0) {
+    out.push({
+      id: "planned-income",
+      title: `$${planned.toFixed(0)} in planned income blocks`,
+      body: `Those blocks are on your calendar now. Mark them done after you work them so the coach can keep momentum honest.`,
+      severity: "info",
+      icon: "calendar",
+    });
+  }
+
   // High-interest debt
-  const highApr = accounts.filter((a) => a.category === "credit" && (a.apr ?? 0) >= 20 && a.currentBalance > 500);
+  const highApr = accounts.filter((a) => a.category === "credit" && priorityApr(a) >= 20 && interestBearingBalance(a) > 500);
   if (highApr.length > 0) {
-    const total = highApr.reduce((s, a) => s + a.currentBalance, 0);
+    const total = highApr.reduce((s, a) => s + interestBearingBalance(a), 0);
     out.push({
       id: "high-apr",
       title: `$${total.toFixed(0)} sitting at 20%+ APR`,

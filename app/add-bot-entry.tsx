@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput } from "react-native";
 
 import { theme } from "@/constants/theme";
+import { parseNumberInput } from "@/lib/input";
 import { useFinance } from "@/state/finance";
 
 export default function AddBotEntryScreen() {
@@ -11,7 +12,7 @@ export default function AddBotEntryScreen() {
   const [value, setValue] = useState<string>("");
 
   const submit = () => {
-    const v = parseFloat(value);
+    const v = parseNumberInput(value);
     if (Number.isNaN(v)) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     addBotEntry(Date.now(), v);
@@ -21,8 +22,8 @@ export default function AddBotEntryScreen() {
   return (
     <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-        <Text style={styles.subtitle}>Log today&apos;s bot equity. Each entry feeds the chart and what-if simulator.</Text>
-        <Text style={styles.label}>Today&apos;s bot value</Text>
+        <Text style={styles.subtitle}>Log today&apos;s trading or prop account equity. Each entry feeds the chart and simulator.</Text>
+        <Text style={styles.label}>Today&apos;s equity</Text>
         <Pressable style={styles.dollarRow} onPress={() => {}}>
           <Text style={styles.dollar}>$</Text>
           <TextInput

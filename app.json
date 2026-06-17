@@ -2,7 +2,13 @@
   "expo": {
     "name": "ᙇ",
     "slug": "7pccjpxz4840k3ifcpg8v",
-    "version": "1.0.0",
+    "version": "1.1.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/1f40bcac-b64c-4ad7-a883-24220ff99dfd"
+    },
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "rork-app",
@@ -26,7 +32,7 @@
         "foregroundImage": "./assets/images/adaptive-icon.png",
         "backgroundColor": "#0A0A0F"
       },
-      "package": "app.rork.7pccjpxz4840k3ifcpg8v"
+      "package": "app.rork.z7pccjpxz4840k3ifcpg8v"
     },
     "web": {
       "favicon": "./assets/images/favicon.png"
@@ -39,6 +45,7 @@
         }
       ],
       "expo-font",
+      "expo-notifications",
       "expo-web-browser"
     ],
     "experiments": {

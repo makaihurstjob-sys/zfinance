@@ -1,23 +1,36 @@
 import { router, Stack, useLocalSearchParams } from "expo-router";
 import * as Haptics from "expo-haptics";
-import { ExternalLink, Link2, Pencil, Trash2, X } from "lucide-react-native";
+import { CalendarDays, ExternalLink, Link2, Pencil, Trash2, X } from "lucide-react-native";
 import React, { useMemo, useState } from "react";
 import { Alert, Dimensions, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { AreaChart } from "@/components/AreaChart";
 import { Card } from "@/components/Card";
+import { DatePickerModal } from "@/components/DatePickerModal";
+import { getLucidFlexRule } from "@/constants/propFirm";
 import { categoryMeta, theme } from "@/constants/theme";
+import { CHART_RANGES, filterChartRange, type ChartRange } from "@/lib/chartRange";
+import { interestBearingBalance, introAprActiveBalance, isIntroAprActive } from "@/lib/credit";
 import { formatRelative } from "@/lib/format";
+import { parseNumberInput, parseOptionalNumberInput } from "@/lib/input";
 import { LINKED_APP_PRESETS, makeLinkedApp, openLinkedApp } from "@/lib/linkedApps";
 import { useAccount, useFinance } from "@/state/finance";
 
 const { width: SCREEN_W } = Dimensions.get("window");
 const CHART_W = SCREEN_W - 36;
 
+function promoEndMonthLabel(value: string | undefined): string {
+  const raw = value?.trim();
+  if (!raw) return "end month not set";
+  const date = new Date(`${raw}T12:00:00`);
+  if (Number.isNaN(date.getTime())) return raw;
+  return date.toLocaleDateString("en-US", { month: "long", year: "numeric" });
+}
+
 export default function AccountDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const account = useAccount(id);
-  const { updateBalance, deleteAccount, updateAccountLink, updateCreditCardDetails, formatMoney, privacyMode } = useFinance();
+  const { updateBalance, deleteAccount, updateAccountLink, updateCreditCardDetails, formatMoney, privacyMode, uiColors } = useFinance();
   const [editing, setEditing] = useState<boolean>(false);
   const [draft, setDraft] = useState<string>(account ? String(account.currentBalance) : "");
   const [editingLink, setEditingLink] = useState<boolean>(false);
@@ -30,13 +43,23 @@ export default function AccountDetailScreen() {
   const [statementBalanceDraft, setStatementBalanceDraft] = useState<string>(
     account?.statementBalance ? String(account.statementBalance) : ""
   );
+  const [minimumPaymentAmountDraft, setMinimumPaymentAmountDraft] = useState<string>(
+    account?.minimumPaymentAmount ? String(account.minimumPaymentAmount) : ""
+  );
+  const [introAprEnabledDraft, setIntroAprEnabledDraft] = useState<boolean>(Boolean(account?.introAprBalance && account?.introAprEndDate));
+  const [introAprBalanceDraft, setIntroAprBalanceDraft] = useState<string>(account?.introAprBalance ? String(account.introAprBalance) : "");
+  const [introAprBalanceTouched, setIntroAprBalanceTouched] = useState<boolean>(Boolean(account?.introAprBalance));
+  const [introAprEndDateDraft, setIntroAprEndDateDraft] = useState<string>(account?.introAprEndDate ?? "");
   const [statementDateDraft, setStatementDateDraft] = useState<string>(account?.statementDate ?? "");
   const [minimumPaymentDateDraft, setMinimumPaymentDateDraft] = useState<string>(account?.minimumPaymentDate ?? "");
+  const [datePicker, setDatePicker] = useState<"promo" | "statement" | "payment" | null>(null);
+  const [range, setRange] = useState<ChartRange>("3M");
 
   const meta = account ? categoryMeta[account.category] : undefined;
-  const points = useMemo(
-    () => (account ? account.snapshots.map((s) => ({ x: s.timestamp, y: s.balance })) : []),
-    [account]
+  const points = useMemo(() => (account ? account.snapshots.map((s) => ({ x: s.timestamp, y: s.balance })) : []), [account]);
+  const chartPoints = useMemo(
+    () => filterChartRange(points, range),
+    [points, range]
   );
 
   if (!account || !meta) {
@@ -49,19 +72,24 @@ export default function AccountDetailScreen() {
   }
 
   const isCredit = account.category === "credit";
+  const promoActive = isIntroAprActive(account);
+  const activePromoBalance = introAprActiveBalance(account);
+  const priorityBalance = interestBearingBalance(account);
+  const propRule = account.propFirm ? getLucidFlexRule(account.propFirm.accountSize) : undefined;
   const first = account.snapshots[0]?.balance ?? account.currentBalance;
   const last = account.currentBalance;
   const delta = last - first;
-  const stroke = isCredit
+  const rawStroke = isCredit
     ? delta <= 0
-      ? theme.positive
-      : theme.negative
+      ? uiColors.positive
+      : uiColors.negative
     : delta >= 0
-      ? theme.positive
-      : theme.negative;
+      ? uiColors.positive
+      : uiColors.negative;
+  const stroke = privacyMode ? theme.textDim : rawStroke;
 
   const submit = () => {
-    const v = parseFloat(draft);
+    const v = parseNumberInput(draft);
     if (Number.isNaN(v)) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     updateBalance(account.id, v);
@@ -86,9 +114,12 @@ export default function AccountDetailScreen() {
   const saveCreditDetails = () => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     updateCreditCardDetails(account.id, {
-      apr: parseFloat(aprDraft) || undefined,
-      creditLimit: parseFloat(limitDraft) || undefined,
-      statementBalance: parseFloat(statementBalanceDraft) || undefined,
+      apr: parseOptionalNumberInput(aprDraft),
+      creditLimit: parseOptionalNumberInput(limitDraft),
+      statementBalance: parseOptionalNumberInput(statementBalanceDraft),
+      minimumPaymentAmount: parseOptionalNumberInput(minimumPaymentAmountDraft),
+      introAprBalance: introAprEnabledDraft ? parseOptionalNumberInput(introAprBalanceDraft) : undefined,
+      introAprEndDate: introAprEnabledDraft ? introAprEndDateDraft.trim() || undefined : undefined,
       statementDate: statementDateDraft.trim() || undefined,
       minimumPaymentDate: minimumPaymentDateDraft.trim() || undefined,
     });
@@ -136,7 +167,7 @@ export default function AccountDetailScreen() {
           }}
           style={styles.bigRow}
         >
-          <Text style={[styles.bigNumber, isCredit && { color: theme.negative }]}>
+          <Text style={[styles.bigNumber, isCredit && !privacyMode && { color: uiColors.negative }]}>
             {isCredit && !privacyMode ? "-" : ""}
             {formatMoney(account.currentBalance)}
           </Text>
@@ -266,14 +297,67 @@ export default function AccountDetailScreen() {
 
       <View style={styles.chartWrap}>
         <AreaChart
-          data={points}
+          data={chartPoints}
           width={CHART_W}
           height={170}
           strokeColor={stroke}
           fillFrom={`${stroke}55`}
           fillTo="rgba(0,0,0,0)"
+          interactive
+          yLabelFormatter={(value) => formatMoney(value)}
         />
       </View>
+      <View style={styles.rangeRow}>
+        {CHART_RANGES.map((item) => {
+          const active = item === range;
+          return (
+            <Pressable
+              key={item}
+              onPress={() => {
+                Haptics.selectionAsync().catch(() => {});
+                setRange(item);
+              }}
+              style={[styles.rangeBtn, active && styles.rangeBtnActive]}
+            >
+              <Text style={[styles.rangeBtnText, active && styles.rangeBtnTextActive]}>{item}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {account.propFirm && propRule && (
+        <Card style={styles.statementCard}>
+          <Text style={styles.cardLabel}>Funded Account Rules</Text>
+          <View style={styles.creditGrid}>
+            <View style={styles.creditMeta}>
+              <Text style={styles.creditMetaLabel}>Program</Text>
+              <Text style={styles.creditMetaValue}>{account.propFirm.programName}</Text>
+            </View>
+            <View style={styles.creditMeta}>
+              <Text style={styles.creditMetaLabel}>Account Pack</Text>
+              <Text style={styles.creditMetaValue}>
+                {account.propFirm.accountCount} x {propRule.label}
+              </Text>
+            </View>
+            <View style={styles.creditMeta}>
+              <Text style={styles.creditMetaLabel}>Max Loss Limit</Text>
+              <Text style={styles.creditMetaValue}>{formatMoney(propRule.maxLossLimit * account.propFirm.accountCount)}</Text>
+            </View>
+            <View style={styles.creditMeta}>
+              <Text style={styles.creditMetaLabel}>Min Profit Days</Text>
+              <Text style={styles.creditMetaValue}>
+                {propRule.minProfitDays} of {formatMoney(propRule.minDailyProfit)}
+              </Text>
+            </View>
+            <View style={styles.creditMeta}>
+              <Text style={styles.creditMetaLabel}>Payout</Text>
+              <Text style={styles.creditMetaValue}>
+                90% split, max {formatMoney(propRule.maxPayout * account.propFirm.accountCount)}
+              </Text>
+            </View>
+          </View>
+        </Card>
+      )}
 
       {isCredit && account.creditLimit && (
         <Card>
@@ -288,7 +372,7 @@ export default function AccountDetailScreen() {
                 {
                   width: `${Math.min(100, (account.currentBalance / account.creditLimit) * 100)}%`,
                   backgroundColor:
-                    account.currentBalance / account.creditLimit > 0.7 ? theme.negative : theme.warning,
+                    privacyMode ? theme.textDim : account.currentBalance / account.creditLimit > 0.7 ? uiColors.negative : theme.warning,
                 },
               ]}
             />
@@ -296,6 +380,11 @@ export default function AccountDetailScreen() {
           <Text style={styles.cardSub}>
             {formatMoney(account.currentBalance)} of {formatMoney(account.creditLimit)} · {account.apr ?? "??"}% APR
           </Text>
+          {promoActive && (
+            <Text style={styles.cardSub}>
+              {formatMoney(activePromoBalance)} at intro APR until {promoEndMonthLabel(account.introAprEndDate)}. Prioritize {formatMoney(priorityBalance)} first.
+            </Text>
+          )}
         </Card>
       )}
 
@@ -309,6 +398,11 @@ export default function AccountDetailScreen() {
                 setAprDraft(account.apr ? String(account.apr) : "");
                 setLimitDraft(account.creditLimit ? String(account.creditLimit) : "");
                 setStatementBalanceDraft(account.statementBalance ? String(account.statementBalance) : "");
+                setMinimumPaymentAmountDraft(account.minimumPaymentAmount ? String(account.minimumPaymentAmount) : "");
+                setIntroAprEnabledDraft(Boolean(account.introAprBalance && account.introAprEndDate));
+                setIntroAprBalanceDraft(account.introAprBalance ? String(account.introAprBalance) : "");
+                setIntroAprBalanceTouched(Boolean(account.introAprBalance));
+                setIntroAprEndDateDraft(account.introAprEndDate ?? "");
                 setStatementDateDraft(account.statementDate ?? "");
                 setMinimumPaymentDateDraft(account.minimumPaymentDate ?? "");
                 setEditingCredit((value) => !value);
@@ -328,11 +422,29 @@ export default function AccountDetailScreen() {
                 </Text>
               </View>
               <View style={styles.creditMeta}>
+                <Text style={styles.creditMetaLabel}>Minimum Payment</Text>
+                <Text style={styles.creditMetaValue}>
+                  {account.minimumPaymentAmount !== undefined ? formatMoney(account.minimumPaymentAmount) : "Not set"}
+                </Text>
+              </View>
+              <View style={styles.creditMeta}>
+                <Text style={styles.creditMetaLabel}>Intro APR Promo</Text>
+                <Text style={styles.creditMetaValue}>
+                  {promoActive ? `${formatMoney(activePromoBalance)} until ${promoEndMonthLabel(account.introAprEndDate)}` : "Not active"}
+                </Text>
+              </View>
+              <View style={styles.creditMeta}>
+                <Text style={styles.creditMetaLabel}>Payoff Priority</Text>
+                <Text style={styles.creditMetaValue}>
+                  {priorityBalance > 0 ? `${formatMoney(priorityBalance)} at ${account.apr ?? 22}% APR` : "Promo balance only"}
+                </Text>
+              </View>
+              <View style={styles.creditMeta}>
                 <Text style={styles.creditMetaLabel}>Statement Date</Text>
                 <Text style={styles.creditMetaValue}>{account.statementDate ?? "Not set"}</Text>
               </View>
               <View style={styles.creditMeta}>
-                <Text style={styles.creditMetaLabel}>Minimum Payment Due</Text>
+                <Text style={styles.creditMetaLabel}>Payment Due Date</Text>
                 <Text style={styles.creditMetaValue}>{account.minimumPaymentDate ?? "Not set"}</Text>
               </View>
             </View>
@@ -372,27 +484,68 @@ export default function AccountDetailScreen() {
                 placeholderTextColor={theme.textMute}
                 style={styles.smallInput}
               />
+              <Text style={styles.editLabel}>Minimum Payment</Text>
+              <TextInput
+                value={minimumPaymentAmountDraft}
+                onChangeText={setMinimumPaymentAmountDraft}
+                keyboardType="decimal-pad"
+                placeholder="0"
+                placeholderTextColor={theme.textMute}
+                style={styles.smallInput}
+              />
+              <View style={styles.toggleRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.toggleTitle}>Intro APR Promo</Text>
+                  <Text style={styles.toggleSub}>Defaults to the card balance, then stays out of high-interest payoff priority until the promo month ends.</Text>
+                </View>
+                <Pressable
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setIntroAprEnabledDraft((value) => {
+                      const next = !value;
+                      if (next && !introAprBalanceTouched && !introAprBalanceDraft.trim()) {
+                        setIntroAprBalanceDraft(String(account.currentBalance));
+                      }
+                      return next;
+                    });
+                  }}
+                  style={[styles.switchTrack, introAprEnabledDraft && styles.switchTrackActive]}
+                >
+                  <View style={[styles.switchThumb, introAprEnabledDraft && styles.switchThumbActive]} />
+                </Pressable>
+              </View>
+              {introAprEnabledDraft && (
+                <View style={styles.row}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.editLabel}>Promo Balance</Text>
+                    <TextInput
+                      value={introAprBalanceDraft}
+                      onChangeText={(value) => {
+                        setIntroAprBalanceTouched(true);
+                        setIntroAprBalanceDraft(value);
+                      }}
+                      keyboardType="decimal-pad"
+                      placeholder={String(account.currentBalance)}
+                      placeholderTextColor={theme.textMute}
+                      style={styles.smallInput}
+                    />
+                  </View>
+                  <View style={{ width: 10 }} />
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.editLabel}>Promo Ends</Text>
+                    <DateButton value={introAprEndDateDraft} displayValue={introAprEndDateDraft ? promoEndMonthLabel(introAprEndDateDraft) : ""} placeholder="Pick month" onPress={() => setDatePicker("promo")} compact />
+                  </View>
+                </View>
+              )}
               <View style={styles.row}>
                 <View style={{ flex: 1 }}>
                   <Text style={styles.editLabel}>Statement Date</Text>
-                  <TextInput
-                    value={statementDateDraft}
-                    onChangeText={setStatementDateDraft}
-                    placeholder="YYYY-MM-DD"
-                    placeholderTextColor={theme.textMute}
-                    style={styles.smallInput}
-                  />
+                  <DateButton value={statementDateDraft} placeholder="Pick date" onPress={() => setDatePicker("statement")} compact />
                 </View>
                 <View style={{ width: 10 }} />
                 <View style={{ flex: 1 }}>
                   <Text style={styles.editLabel}>Payment Due</Text>
-                  <TextInput
-                    value={minimumPaymentDateDraft}
-                    onChangeText={setMinimumPaymentDateDraft}
-                    placeholder="YYYY-MM-DD"
-                    placeholderTextColor={theme.textMute}
-                    style={styles.smallInput}
-                  />
+                  <DateButton value={minimumPaymentDateDraft} placeholder="Pick date" onPress={() => setDatePicker("payment")} compact />
                 </View>
               </View>
               <Pressable onPress={saveCreditDetails} style={styles.saveDetailsBtn}>
@@ -417,7 +570,7 @@ export default function AccountDetailScreen() {
                 </View>
                 <Text style={styles.logValue}>{formatMoney(s.balance)}</Text>
                 {prev && (
-                  <Text style={[styles.logDelta, { color: d >= 0 ? theme.positive : theme.negative }]}>
+                  <Text style={[styles.logDelta, { color: privacyMode ? theme.textDim : d >= 0 ? uiColors.positive : uiColors.negative }]}>
                     {formatMoney(d, { sign: true, compact: true })}
                   </Text>
                 )}
@@ -426,8 +579,28 @@ export default function AccountDetailScreen() {
           })}
         </Card>
       </View>
+      <DatePickerModal
+        visible={datePicker !== null}
+        title={datePicker === "payment" ? "Payment Due Date" : datePicker === "promo" ? "Promo End Month" : "Statement Date"}
+        value={datePicker === "payment" ? minimumPaymentDateDraft : datePicker === "promo" ? introAprEndDateDraft : statementDateDraft}
+        onClose={() => setDatePicker(null)}
+        onSelect={(value) => {
+          if (datePicker === "payment") setMinimumPaymentDateDraft(value);
+          else if (datePicker === "promo") setIntroAprEndDateDraft(value);
+          else setStatementDateDraft(value);
+        }}
+      />
       <View style={{ height: 40 }} />
     </ScrollView>
+  );
+}
+
+function DateButton({ value, displayValue, placeholder, onPress, compact }: { value: string; displayValue?: string; placeholder: string; onPress: () => void; compact?: boolean }) {
+  return (
+    <Pressable style={[styles.dateButton, compact && styles.dateButtonCompact]} onPress={onPress}>
+      <Text style={[styles.dateButtonText, !value && styles.dateButtonPlaceholder]} numberOfLines={1}>{displayValue || value || placeholder}</Text>
+      <CalendarDays color={theme.accent} size={16} />
+    </Pressable>
   );
 }
 
@@ -468,6 +641,11 @@ const styles = StyleSheet.create({
   saveLinkBtn: { flex: 1, height: 42, borderRadius: 13, backgroundColor: theme.accent, alignItems: "center", justifyContent: "center" },
   saveLinkText: { color: theme.bg, fontSize: 13, fontWeight: "900", textTransform: "uppercase", letterSpacing: 0.3 },
   chartWrap: { marginTop: 14 },
+  rangeRow: { flexDirection: "row", alignSelf: "center", backgroundColor: theme.cardElev, borderRadius: 999, padding: 4, marginTop: 10 },
+  rangeBtn: { paddingHorizontal: 10, paddingVertical: 7, borderRadius: 999 },
+  rangeBtnActive: { backgroundColor: theme.accent },
+  rangeBtnText: { color: theme.textDim, fontSize: 11, fontWeight: "800", letterSpacing: 0.2 },
+  rangeBtnTextActive: { color: theme.bg },
   statementCard: { marginTop: 18 },
   creditHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   cardLabel: { color: theme.textMute, fontSize: 11, fontWeight: "600", letterSpacing: 0.4, textTransform: "uppercase" },
@@ -482,7 +660,18 @@ const styles = StyleSheet.create({
   creditEditor: { marginTop: 10 },
   editLabel: { color: theme.textMute, fontSize: 10, fontWeight: "700", letterSpacing: 0.4, textTransform: "uppercase", marginTop: 10, marginBottom: 6 },
   smallInput: { backgroundColor: theme.bgElev, borderRadius: 12, padding: 12, color: theme.text, fontSize: 14, fontWeight: "700", borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
+  dateButton: { minHeight: 50, backgroundColor: theme.bgElev, borderRadius: 12, paddingHorizontal: 12, flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
+  dateButtonCompact: { minHeight: 43 },
+  dateButtonText: { color: theme.text, fontSize: 14, fontWeight: "800" },
+  dateButtonPlaceholder: { color: theme.textMute, fontWeight: "600" },
   row: { flexDirection: "row" },
+  toggleRow: { flexDirection: "row", alignItems: "center", gap: 12, backgroundColor: theme.bgElev, borderRadius: 12, padding: 12, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border, marginTop: 12 },
+  toggleTitle: { color: theme.text, fontSize: 13, fontWeight: "800" },
+  toggleSub: { color: theme.textDim, fontSize: 11, marginTop: 3 },
+  switchTrack: { width: 48, height: 28, borderRadius: 14, padding: 3, backgroundColor: theme.cardElev, borderWidth: StyleSheet.hairlineWidth, borderColor: theme.border },
+  switchTrackActive: { backgroundColor: theme.accent, borderColor: theme.accent },
+  switchThumb: { width: 22, height: 22, borderRadius: 11, backgroundColor: theme.textMute },
+  switchThumbActive: { transform: [{ translateX: 20 }], backgroundColor: theme.bg },
   saveDetailsBtn: { backgroundColor: theme.accent, height: 44, borderRadius: 14, alignItems: "center", justifyContent: "center", marginTop: 14 },
   saveDetailsText: { color: theme.bg, fontSize: 13, fontWeight: "900", letterSpacing: 0.3, textTransform: "uppercase" },
   section: { marginTop: 24 },

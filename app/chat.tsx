@@ -24,7 +24,7 @@ const MODEL = "anthropic/claude-haiku-4.5";
 
 export default function ChatScreen() {
   const params = useLocalSearchParams<{ insightId?: string; title?: string; body?: string }>();
-  const { accounts, totals, bills, botSeries, maskMoneyText } = useFinance();
+  const { accounts, totals, bills, botSeries, receivables, workBlocks, maskMoneyText } = useFinance();
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
@@ -43,11 +43,25 @@ export default function ChatScreen() {
         apr: a.apr,
         creditLimit: a.creditLimit,
         statementBalance: a.statementBalance,
+        minimumPaymentAmount: a.minimumPaymentAmount,
         statementDate: a.statementDate,
         minimumPaymentDate: a.minimumPaymentDate,
       })),
       monthlyBillsTotal: bills.reduce((s, b) => s + b.amount, 0),
       bills: bills.map((b) => ({ name: b.name, amount: b.amount, dueDay: b.dueDay, type: b.type })),
+      receivables: receivables.map((item) => ({
+        person: item.person,
+        remaining: Math.max(0, item.amount - item.amountPaid),
+        dueAt: item.dueAt,
+        status: item.status,
+      })),
+      plannedWork: workBlocks.map((block) => ({
+        title: block.title,
+        startAt: block.startAt,
+        endAt: block.endAt,
+        estimatedEarnings: block.estimatedEarnings,
+        status: block.status,
+      })),
       botCurrent: botSeries[botSeries.length - 1]?.value ?? null,
       botStart: botSeries[0]?.value ?? null,
     };
@@ -59,7 +73,7 @@ User's full financial snapshot (all USD):
 ${JSON.stringify(summary, null, 2)}
 
 Reference these numbers directly when relevant. Be specific.`;
-  }, [accounts, totals, bills, botSeries]);
+  }, [accounts, totals, bills, receivables, workBlocks, botSeries]);
 
   const sendMessage = async (history: Msg[]) => {
     if (!TOOLKIT_URL || !SECRET) {

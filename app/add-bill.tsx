@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { billTypeMeta, theme, type BillType } from "@/constants/theme";
+import { parseNumberInput } from "@/lib/input";
 import { useFinance } from "@/state/finance";
 
 export default function AddBillScreen() {
@@ -14,8 +15,8 @@ export default function AddBillScreen() {
   const [type, setType] = useState<BillType>("bill");
 
   const submit = () => {
-    const a = parseFloat(amount);
-    const d = parseInt(day, 10);
+    const a = parseNumberInput(amount);
+    const d = Math.floor(parseNumberInput(day));
     if (!name.trim() || Number.isNaN(a) || Number.isNaN(d) || d < 1 || d > 31) return;
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     addBill({ name: name.trim(), amount: a, dueDay: d, type });

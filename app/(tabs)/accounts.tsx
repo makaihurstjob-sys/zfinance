@@ -9,13 +9,13 @@ import { categoryMeta, theme, type AccountCategory } from "@/constants/theme";
 import { useFinance } from "@/state/finance";
 import type { Account } from "@/types/finance";
 
-const ORDER: AccountCategory[] = ["cash", "savings", "investments", "bot", "credit"];
+const ORDER: AccountCategory[] = ["cash", "savings", "investments", "assets", "bot", "credit"];
 
 export default function AccountsScreen() {
-  const { accounts, formatMoney, privacyMode } = useFinance();
+  const { accounts, formatMoney, privacyMode, uiColors } = useFinance();
 
   const grouped = useMemo(() => {
-    const g: Record<AccountCategory, Account[]> = { cash: [], savings: [], investments: [], bot: [], credit: [] };
+    const g: Record<AccountCategory, Account[]> = { cash: [], savings: [], investments: [], assets: [], bot: [], credit: [] };
     for (const a of accounts) g[a.category].push(a);
     return g;
   }, [accounts]);
@@ -38,7 +38,7 @@ export default function AccountsScreen() {
                 <View style={[styles.dot, { backgroundColor: meta.color }]} />
                 <Text style={styles.sectionTitle}>{meta.label}</Text>
               </View>
-              <Text style={[styles.sectionTotal, cat === "credit" && { color: theme.negative }]}>
+              <Text style={[styles.sectionTotal, cat === "credit" && !privacyMode && { color: uiColors.negative }]}>
                 {cat === "credit" && !privacyMode ? "-" : ""}
                 {formatMoney(total, { compact: true })}
               </Text>
@@ -67,7 +67,7 @@ export default function AccountsScreen() {
                     color={meta.color}
                   />
                   <View style={styles.rowRight}>
-                    <Text style={[styles.balance, cat === "credit" && { color: theme.negative }]}>
+                    <Text style={[styles.balance, cat === "credit" && !privacyMode && { color: uiColors.negative }]}>
                       {cat === "credit" && !privacyMode ? "-" : ""}
                       {formatMoney(a.currentBalance, { compact: true })}
                     </Text>

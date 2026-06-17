@@ -27,7 +27,7 @@ const STEPS = [
     color: theme.positive,
     kicker: "Start clean",
     title: "Add the accounts you actually check.",
-    body: "Begin with checking, savings, investments, trading bot balances, and credit cards. Use today's real balance as the first snapshot.",
+    body: "Begin with checking, savings, investments, assets, trading or prop equity, and credit cards. Use today's real balance as the first snapshot.",
     bullets: ["Cash and savings are assets", "Credit cards are tracked as debt", "Each update builds your history"],
   },
   {
@@ -49,10 +49,10 @@ const STEPS = [
   {
     icon: Bot,
     color: theme.accent,
-    kicker: "Bot tracking",
-    title: "Log bot equity whenever it changes.",
-    body: "If you run a trading bot, add snapshots over time. The simulator becomes more useful as the series gets real data.",
-    bullets: ["Add a bot account", "Log performance snapshots", "Compare what-if returns"],
+    kicker: "Trading tracking",
+    title: "Log bot and prop firm equity.",
+    body: "Use the trading category for bot balances, funded challenge accounts, and live prop accounts. The chart works best when you add clean snapshots over time.",
+    bullets: ["Add trading or prop accounts", "Log equity snapshots", "Compare what-if returns"],
   },
   {
     icon: Sparkles,

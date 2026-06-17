@@ -2,14 +2,25 @@ import createContextHook from "@nkzw/create-context-hook";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
-import type { AccountCategory, BillType } from "@/constants/theme";
+import { theme, type AccountCategory, type BillType } from "@/constants/theme";
 import { formatCurrency, uid } from "@/lib/format";
-import type { Account, Bill, BotPoint, FinanceState, LinkedApp, Snapshot } from "@/types/finance";
+import type { Account, Bill, BotPoint, FinanceState, LinkedApp, PropFirmAccount, Receivable, Snapshot, TradingAccountKind, UiColors, WorkBlock } from "@/types/finance";
 
 const STORAGE_KEY = "z.finance.v2";
 const ONBOARDING_KEY = "z.finance.onboarding.v1";
+const UI_COLORS_KEY = "z.finance.uiColors.v1";
+const PRIVACY_MODE_KEY = "z.finance.privacyMode.v1";
 const DAY = 86400000;
-const EMPTY_STATE: FinanceState = { accounts: [], bills: [], botSeries: [] };
+const EMPTY_STATE: FinanceState = { accounts: [], bills: [], botSeries: [], paidCalendarEventIds: [], receivables: [], workBlocks: [] };
+const DEFAULT_UI_COLORS: UiColors = { positive: theme.positive, negative: theme.negative };
+
+function sanitizeUiColors(value: Partial<UiColors> | null | undefined): UiColors {
+  const valid = /^#[0-9a-fA-F]{6}$/;
+  return {
+    positive: value?.positive && valid.test(value.positive) ? value.positive : DEFAULT_UI_COLORS.positive,
+    negative: value?.negative && valid.test(value.negative) ? value.negative : DEFAULT_UI_COLORS.negative,
+  };
+}
 
 function seedData(): FinanceState {
   const now = Date.now();
@@ -60,12 +71,30 @@ function seedData(): FinanceState {
       snapshots: mkSnapshots(start, 90, 7400, 140, 900),
     },
     {
-      id: "a-bot",
-      name: "Alpha Bot",
-      category: "bot",
-      currentBalance: 12640,
+      id: "a-assets",
+      name: "Gift Cards & Other Assets",
+      category: "assets",
+      currentBalance: 650,
       createdAt: start,
-      snapshots: mkSnapshots(start, 90, 10000, 280, 600),
+      snapshots: mkSnapshots(start, 90, 520, 8, 80),
+    },
+    {
+      id: "a-bot",
+      name: "LucidFlex 50K Funded",
+      category: "bot",
+      currentBalance: 52640,
+      tradingAccountKind: "lucidflex-funded",
+      propFirm: {
+        firmName: "Lucid Trading",
+        programName: "LucidFlex Funded Account",
+        accountSize: 50000,
+        accountCount: 1,
+        currentCycleProfit: 2640,
+        profitableDaysComplete: 3,
+        payoutsTaken: 0,
+      },
+      createdAt: start,
+      snapshots: mkSnapshots(start, 90, 50000, 280, 600),
     },
     {
       id: "a-amex",
@@ -75,6 +104,7 @@ function seedData(): FinanceState {
       apr: 21.99,
       creditLimit: 12000,
       statementBalance: 1820.4,
+      minimumPaymentAmount: 65,
       statementDate: "2026-05-08",
       minimumPaymentDate: "2026-06-02",
       linkedApp: { name: "Amex", appUrl: "amex://", webUrl: "https://global.americanexpress.com/dashboard" },
@@ -89,6 +119,7 @@ function seedData(): FinanceState {
       apr: 24.99,
       creditLimit: 15000,
       statementBalance: 3450.2,
+      minimumPaymentAmount: 110,
       statementDate: "2026-05-21",
       minimumPaymentDate: "2026-06-15",
       linkedApp: { name: "Chase", appUrl: "chase://", webUrl: "https://secure.chase.com/web/auth/dashboard" },
@@ -120,7 +151,7 @@ function seedData(): FinanceState {
     botSeries.push({ id: uid(), date: start + i * DAY, value: Math.round(bv * 100) / 100 });
   }
   botSeries.push({ id: uid(), date: now, value: 12640 });
-  return { accounts, bills, botSeries };
+  return { accounts, bills, botSeries, paidCalendarEventIds: [], receivables: [], workBlocks: [] };
 }
 
 export const [FinanceProvider, useFinance] = createContextHook(() => {
@@ -128,6 +159,7 @@ export const [FinanceProvider, useFinance] = createContextHook(() => {
   const [hydrated, setHydrated] = useState<boolean>(false);
   const [onboardingComplete, setOnboardingComplete] = useState<boolean>(false);
   const [privacyMode, setPrivacyMode] = useState<boolean>(false);
+  const [uiColors, setUiColors] = useState<UiColors>(DEFAULT_UI_COLORS);
 
   useEffect(() => {
     (async () => {
@@ -139,6 +171,9 @@ export const [FinanceProvider, useFinance] = createContextHook(() => {
             accounts: parsed.accounts ?? [],
             bills: parsed.bills ?? [],
             botSeries: parsed.botSeries ?? [],
+            paidCalendarEventIds: parsed.paidCalendarEventIds ?? [],
+            receivables: parsed.receivables ?? [],
+            workBlocks: parsed.workBlocks ?? [],
           });
         } else {
           setState(EMPTY_STATE);
@@ -146,6 +181,16 @@ export const [FinanceProvider, useFinance] = createContextHook(() => {
         }
         const onboarded = await AsyncStorage.getItem(ONBOARDING_KEY);
         setOnboardingComplete(onboarded === "true");
+        const storedPrivacyMode = await AsyncStorage.getItem(PRIVACY_MODE_KEY);
+        setPrivacyMode(storedPrivacyMode === "true");
+        const storedUiColors = await AsyncStorage.getItem(UI_COLORS_KEY);
+        if (storedUiColors) {
+          try {
+            setUiColors(sanitizeUiColors(JSON.parse(storedUiColors) as Partial<UiColors>));
+          } catch {
+            setUiColors(DEFAULT_UI_COLORS);
+          }
+        }
       } catch (e) {
         console.warn("[finance] hydrate failed", e);
         setState(EMPTY_STATE);
@@ -182,9 +227,14 @@ export const [FinanceProvider, useFinance] = createContextHook(() => {
       apr?: number;
       creditLimit?: number;
       statementBalance?: number;
+      minimumPaymentAmount?: number;
+      introAprBalance?: number;
+      introAprEndDate?: string;
       statementDate?: string;
       minimumPaymentDate?: string;
       linkedApp?: LinkedApp;
+      tradingAccountKind?: TradingAccountKind;
+      propFirm?: PropFirmAccount;
     }) => {
       const now = Date.now();
       const acc: Account = {
@@ -195,8 +245,13 @@ export const [FinanceProvider, useFinance] = createContextHook(() => {
         apr: input.apr,
         creditLimit: input.creditLimit,
         statementBalance: input.statementBalance,
+        minimumPaymentAmount: input.minimumPaymentAmount,
+        introAprBalance: input.introAprBalance,
+        introAprEndDate: input.introAprEndDate,
         statementDate: input.statementDate,
         minimumPaymentDate: input.minimumPaymentDate,
+        tradingAccountKind: input.tradingAccountKind,
+        propFirm: input.propFirm,
         linkedApp: input.linkedApp,
         createdAt: now,
         snapshots: [{ id: uid(), balance: input.balance, timestamp: now }],
@@ -251,6 +306,7 @@ export const [FinanceProvider, useFinance] = createContextHook(() => {
         ...s,
         accounts: s.accounts.filter((a) => a.id !== accountId),
         bills: s.bills.filter((b) => b.accountId !== accountId),
+        paidCalendarEventIds: s.paidCalendarEventIds.filter((id) => !id.includes(`-${accountId}-`)),
       }));
     },
     [update]
@@ -266,7 +322,28 @@ export const [FinanceProvider, useFinance] = createContextHook(() => {
 
   const deleteBill = useCallback(
     (id: string) => {
-      update((s) => ({ ...s, bills: s.bills.filter((b) => b.id !== id) }));
+      update((s) => ({
+        ...s,
+        bills: s.bills.filter((b) => b.id !== id),
+        paidCalendarEventIds: s.paidCalendarEventIds.filter((eventId) => !eventId.startsWith(`bill-${id}-`)),
+      }));
+    },
+    [update]
+  );
+
+  const markCalendarEventPaid = useCallback(
+    (eventId: string) => {
+      update((s) => {
+        if (s.paidCalendarEventIds.includes(eventId)) return s;
+        return { ...s, paidCalendarEventIds: [...s.paidCalendarEventIds, eventId] };
+      });
+    },
+    [update]
+  );
+
+  const unmarkCalendarEventPaid = useCallback(
+    (eventId: string) => {
+      update((s) => ({ ...s, paidCalendarEventIds: s.paidCalendarEventIds.filter((id) => id !== eventId) }));
     },
     [update]
   );
@@ -275,8 +352,153 @@ export const [FinanceProvider, useFinance] = createContextHook(() => {
     (date: number, value: number) => {
       update((s) => ({
         ...s,
+        accounts: s.accounts.map((a) => {
+          const firstTradingAccount = s.accounts.find((account) => account.category === "bot");
+          if (a.id !== firstTradingAccount?.id) return a;
+          return {
+            ...a,
+            currentBalance: value,
+            propFirm: a.propFirm
+              ? {
+                  ...a.propFirm,
+                  currentCycleProfit: Math.max(0, value - a.propFirm.accountSize * a.propFirm.accountCount),
+                }
+              : a.propFirm,
+            snapshots: [...a.snapshots, { id: uid(), balance: value, timestamp: date }],
+          };
+        }),
         botSeries: [...s.botSeries, { id: uid(), date, value }].sort((a, b) => a.date - b.date),
       }));
+    },
+    [update]
+  );
+
+  const deleteTradingSnapshot = useCallback(
+    (accountId: string, snapshotId: string) => {
+      update((s) => ({
+        ...s,
+        accounts: s.accounts.map((a) => {
+          if (a.id !== accountId) return a;
+          const snapshots = a.snapshots.filter((snapshot) => snapshot.id !== snapshotId).sort((x, y) => x.timestamp - y.timestamp);
+          const latest = snapshots[snapshots.length - 1];
+          const currentBalance = latest?.balance ?? 0;
+          return {
+            ...a,
+            currentBalance,
+            propFirm: a.propFirm
+              ? {
+                  ...a.propFirm,
+                  currentCycleProfit: Math.max(0, currentBalance - a.propFirm.accountSize * a.propFirm.accountCount),
+                }
+              : a.propFirm,
+            snapshots,
+          };
+        }),
+      }));
+    },
+    [update]
+  );
+
+  const addReceivable = useCallback(
+    (input: { person: string; amount: number; amountPaid?: number; lentAt?: number; dueAt?: number; note?: string; contactPhone?: string }) => {
+      const now = Date.now();
+      const amountPaid = Math.max(0, input.amountPaid ?? 0);
+      const receivable: Receivable = {
+        id: uid(),
+        person: input.person,
+        amount: input.amount,
+        amountPaid,
+        contact: input.contactPhone?.trim() ? { phone: input.contactPhone.trim() } : undefined,
+        payments: amountPaid > 0 ? [{ id: uid(), amount: Math.min(amountPaid, input.amount), paidAt: now, note: "Initial payment" }] : [],
+        lentAt: input.lentAt ?? now,
+        dueAt: input.dueAt,
+        note: input.note,
+        status: amountPaid >= input.amount ? "paid" : amountPaid > 0 ? "partial" : "owed",
+        createdAt: now,
+      };
+      update((s) => ({ ...s, receivables: [...s.receivables, receivable] }));
+      return receivable.id;
+    },
+    [update]
+  );
+
+  const recordReceivablePayment = useCallback(
+    (id: string, amount: number, note?: string) => {
+      const paymentAmount = Math.max(0, amount);
+      if (paymentAmount <= 0) return;
+      update((s) => ({
+        ...s,
+        receivables: s.receivables.map((item) => {
+          if (item.id !== id) return item;
+          const nextPaid = Math.min(item.amount, item.amountPaid + paymentAmount);
+          const appliedAmount = nextPaid - item.amountPaid;
+          if (appliedAmount <= 0) return item;
+          return {
+            ...item,
+            amountPaid: nextPaid,
+            payments: [...(item.payments ?? []), { id: uid(), amount: appliedAmount, paidAt: Date.now(), note }],
+            status: nextPaid >= item.amount ? "paid" : "partial",
+          };
+        }),
+      }));
+    },
+    [update]
+  );
+
+  const updateReceivable = useCallback(
+    (id: string, details: Partial<Receivable>) => {
+      update((s) => ({
+        ...s,
+        receivables: s.receivables.map((item) => {
+          if (item.id !== id) return item;
+          const next = { ...item, ...details };
+          const remaining = next.amount - next.amountPaid;
+          const status = remaining <= 0 ? "paid" : next.amountPaid > 0 ? "partial" : next.status;
+          return { ...next, status };
+        }),
+      }));
+    },
+    [update]
+  );
+
+  const deleteReceivable = useCallback(
+    (id: string) => {
+      update((s) => ({ ...s, receivables: s.receivables.filter((item) => item.id !== id) }));
+    },
+    [update]
+  );
+
+  const addWorkBlock = useCallback(
+    (input: { title: string; startAt: number; endAt: number; estimatedEarnings: number; source?: WorkBlock["source"] }) => {
+      const block: WorkBlock = {
+        id: uid(),
+        title: input.title,
+        startAt: input.startAt,
+        endAt: input.endAt,
+        estimatedEarnings: input.estimatedEarnings,
+        source: input.source ?? "manual",
+        status: "planned",
+        createdAt: Date.now(),
+      };
+      update((s) => ({ ...s, workBlocks: [...s.workBlocks, block].sort((a, b) => a.startAt - b.startAt) }));
+      return block.id;
+    },
+    [update]
+  );
+
+  const updateWorkBlock = useCallback(
+    (id: string, details: Partial<WorkBlock>) => {
+      update((s) => ({
+        ...s,
+        workBlocks: s.workBlocks.map((item) => (item.id === id ? { ...item, ...details } : item)).sort((a, b) => a.startAt - b.startAt),
+      }));
+    },
+    [update]
+  );
+
+  const deleteWorkBlock = useCallback(
+    (id: string) => {
+      update((s) => ({ ...s, workBlocks: s.workBlocks.filter((item) => item.id !== id) }));
     },
     [update]
   );
@@ -298,6 +520,9 @@ export const [FinanceProvider, useFinance] = createContextHook(() => {
         apr?: number;
         creditLimit?: number;
         statementBalance?: number;
+        minimumPaymentAmount?: number;
+        introAprBalance?: number;
+        introAprEndDate?: string;
         statementDate?: string;
         minimumPaymentDate?: string;
       }
@@ -305,6 +530,19 @@ export const [FinanceProvider, useFinance] = createContextHook(() => {
       update((s) => ({
         ...s,
         accounts: s.accounts.map((a) => (a.id === accountId ? { ...a, ...details } : a)),
+      }));
+    },
+    [update]
+  );
+
+  const updatePropFirmDetails = useCallback(
+    (accountId: string, details: Partial<PropFirmAccount>) => {
+      update((s) => ({
+        ...s,
+        accounts: s.accounts.map((a) => {
+          if (a.id !== accountId || !a.propFirm) return a;
+          return { ...a, propFirm: { ...a.propFirm, ...details } };
+        }),
       }));
     },
     [update]
@@ -325,7 +563,23 @@ export const [FinanceProvider, useFinance] = createContextHook(() => {
   }, []);
 
   const togglePrivacyMode = useCallback(() => {
-    setPrivacyMode((value) => !value);
+    setPrivacyMode((value) => {
+      const next = !value;
+      AsyncStorage.setItem(PRIVACY_MODE_KEY, next ? "true" : "false").catch((e) => {
+        console.warn("[finance] privacy persist failed", e);
+      });
+      return next;
+    });
+  }, []);
+
+  const updateUiColors = useCallback(async (next: Partial<UiColors>) => {
+    setUiColors((prev) => {
+      const value = sanitizeUiColors({ ...prev, ...next });
+      AsyncStorage.setItem(UI_COLORS_KEY, JSON.stringify(value)).catch((e) => {
+        console.warn("[finance] ui color persist failed", e);
+      });
+      return value;
+    });
   }, []);
 
   const formatMoney = useCallback(
@@ -347,20 +601,27 @@ export const [FinanceProvider, useFinance] = createContextHook(() => {
   const totals = useMemo(() => {
     let assets = 0;
     let debts = 0;
+    const receivables = state.receivables
+      .filter((item) => item.status !== "paid")
+      .reduce((sum, item) => sum + Math.max(0, item.amount - item.amountPaid), 0);
     for (const a of state.accounts) {
       if (a.category === "credit") debts += a.currentBalance;
       else assets += a.currentBalance;
     }
-    return { assets, debts, netWorth: assets - debts };
-  }, [state.accounts]);
+    assets += receivables;
+    return { assets, debts, receivables, netWorth: assets - debts };
+  }, [state.accounts, state.receivables]);
 
   /** Net worth time series — sample at union of all snapshot timestamps. */
   const netWorthSeries = useMemo(() => {
     const tsSet = new Set<number>();
     for (const a of state.accounts) for (const s of a.snapshots) tsSet.add(s.timestamp);
     const timestamps = Array.from(tsSet).sort((a, b) => a - b);
+    const receivableTotal = state.receivables
+      .filter((item) => item.status !== "paid")
+      .reduce((sum, item) => sum + Math.max(0, item.amount - item.amountPaid), 0);
     return timestamps.map((t) => {
-      let nw = 0;
+      let nw = receivableTotal;
       for (const a of state.accounts) {
         // latest snapshot at or before t (or first if account starts later)
         let bal = 0;
@@ -377,30 +638,46 @@ export const [FinanceProvider, useFinance] = createContextHook(() => {
       }
       return { x: t, y: nw };
     });
-  }, [state.accounts]);
+  }, [state.accounts, state.receivables]);
 
   return {
     state,
     hydrated,
     onboardingComplete,
     privacyMode,
+    uiColors,
     accounts: state.accounts,
     bills: state.bills,
     botSeries: state.botSeries,
+    paidCalendarEventIds: state.paidCalendarEventIds,
+    receivables: state.receivables,
+    workBlocks: state.workBlocks,
     totals,
     netWorthSeries,
     addAccount,
     updateBalance,
     bulkUpdate,
     deleteAccount,
+    deleteTradingSnapshot,
     updateAccountLink,
     updateCreditCardDetails,
+    updatePropFirmDetails,
     addBill,
     deleteBill,
+    markCalendarEventPaid,
+    unmarkCalendarEventPaid,
+    addReceivable,
+    updateReceivable,
+    recordReceivablePayment,
+    deleteReceivable,
+    addWorkBlock,
+    updateWorkBlock,
+    deleteWorkBlock,
     addBotEntry,
     resetData,
     completeOnboarding,
     togglePrivacyMode,
+    updateUiColors,
     formatMoney,
     maskMoneyText,
   };

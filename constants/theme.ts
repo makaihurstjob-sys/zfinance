@@ -26,7 +26,8 @@ export const categoryMeta: Record<
   cash: { label: "Cash", color: "#22E07A", icon: "wallet" },
   savings: { label: "Savings", color: "#5AB8FF", icon: "piggy" },
   investments: { label: "Investments", color: "#B98BFF", icon: "trending" },
-  bot: { label: "Trading Bot", color: "#C6FF3D", icon: "bot" },
+  assets: { label: "Assets", color: "#FFB547", icon: "box" },
+  bot: { label: "Trading / Prop", color: "#C6FF3D", icon: "bot" },
   credit: { label: "Credit Cards", color: "#FF4D6D", icon: "card" },
 };
 
@@ -34,6 +35,7 @@ export type AccountCategory =
   | "cash"
   | "savings"
   | "investments"
+  | "assets"
   | "bot"
   | "credit";
 
